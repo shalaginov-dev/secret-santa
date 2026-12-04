@@ -1,0 +1,32 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: secret_santa_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-santa}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-secretpass}
+      POSTGRES_DB: ${DB_NAME:-secret_santa}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-santa} -d ${DB_NAME:-secret_santa}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  bot:
+    build: .
+    container_name: secret_santa_bot
+    restart: unless-stopped
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN}
+      DB_DSN: postgres://${DB_USER:-santa}:${DB_PASSWORD:-secretpass}@postgres:5432/${DB_NAME:-secret_santa}?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
