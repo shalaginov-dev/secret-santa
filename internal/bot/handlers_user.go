@@ -169,6 +169,11 @@ func (b *Bot) showMenu(c tele.Context) error {
 	return b.showMenuMessage(uid, menuText(g, len(ps), link), admin)
 }
 
+// askLeave просит подтвердить выход, чтобы игрок не вышел случайным нажатием.
+func (b *Bot) askLeave(ctx context.Context, c tele.Context) error {
+	return b.say(c, "Точно хочешь покинуть игру? 🥺", confirmKeyboard("Да, выйти", cbLeaveOK))
+}
+
 func (b *Bot) leaveGame(ctx context.Context, c tele.Context) error {
 	uid := c.Sender().ID
 	g, ok := b.gameOrReply(ctx, c)
@@ -237,8 +242,9 @@ func (b *Bot) onCallback(c tele.Context) error {
 	case cbList:
 		return b.showParticipants(ctx, c)
 	case cbLeave:
+		return b.askLeave(ctx, c)
+	case cbLeaveOK:
 		return b.leaveGame(ctx, c)
-
 	case cbBan:
 		return b.askExclusion(ctx, c, true)
 	case cbUnban:

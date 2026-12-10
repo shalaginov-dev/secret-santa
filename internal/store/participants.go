@@ -29,7 +29,7 @@ func scanParticipant(r rowScanner) (*Participant, error) {
 // (см. UpsertUser). Ошибки: ErrGameNotOpen, ErrAlreadyJoined, ErrNotFound (нет игры).
 func (s *Store) Join(ctx context.Context, gameID, userID int64) error {
 	return s.withTx(ctx, func(tx *sql.Tx) error {
-		if err := requireOpen(ctx, tx, gameID); err != nil {
+		if err := requireActive(ctx, tx, gameID); err != nil {
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `

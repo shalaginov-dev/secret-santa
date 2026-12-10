@@ -252,7 +252,18 @@ func (b *Bot) finishJoin(ctx context.Context, c tele.Context, name string) error
 	_ = b.store.ClearState(ctx, uid)
 
 	if g.Status == store.StatusDrawn {
-		return b.say(c, "🎲 Жеребьёвка уже прошла — свой результат смотри в «Меню игры» 🎁", mainKeyboard())
+		// Если жеребьёвка прошла, пока человек отвечал на вопросы, пара у него уже есть.
+		if _, err := b.store.AssignmentFor(ctx, g.ID, uid); err == nil {
+			return b.say(c, "🎲 Жеребьёвка уже прошла — свой результат смотри в «Меню игры» 🎁", mainKeyboard())
+		}
+		// Вступил после жеребьёвки: пары нет, нужна повторная.
+		if p, err := b.store.Participant(ctx, g.ID, uid); err == nil {
+			msg := "⚠️ " + displayName(*p) + " вступил(а) в игру после жеребьёвки и пока без пары. В «Меню игры» нажми «Повторить жеребьевку»."
+			if err := b.sendTo(g.OwnerID, msg); err != nil {
+				log.Printf("notify captain: %v", err)
+			}
+		}
+		return b.say(c, "🎲 Жеребьёвка уже прошла. Организатор проведёт её заново с тобой — я пришлю, кому дарить подарок.", mainKeyboard())
 	}
 	ps, err := b.store.Participants(ctx, g.ID)
 	if err != nil {
@@ -279,11 +290,11 @@ func (b *Bot) onExclusionInput(ctx context.Context, c tele.Context, add bool, te
 	}
 	p1, err := resolveParticipant(ps, fields[0])
 	if err != nil {
-		return b.say(c, "🤔 " + err.Error() + ". Проверь ник или ID в списке участников и попробуй ещё раз:")
+		return b.say(c, "🤔 "+err.Error()+". Проверь ник или ID в списке участников и попробуй ещё раз:")
 	}
 	p2, err := resolveParticipant(ps, fields[1])
 	if err != nil {
-		return b.say(c, "🤔 " + err.Error() + ". Проверь ник или ID в списке участников и попробуй ещё раз:")
+		return b.say(c, "🤔 "+err.Error()+". Проверь ник или ID в списке участников и попробуй ещё раз:")
 	}
 
 	if add {

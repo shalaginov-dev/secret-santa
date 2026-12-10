@@ -92,7 +92,7 @@ func inviteText(g *store.Game, organizer string) string {
 
 // giftMessage — сообщение дарителю при старте игры: кому дарить и что тот хочет.
 func giftMessage(header string, a store.Assignment) string {
-	return fmt.Sprintf("%s\n\nТы — тайный Санта для:\n🎁 %s\n\n📝 Его список желаний:\n%s\n\nОстаётся выбрать подарок и сделать праздник волшебным ✨",
+	return fmt.Sprintf("%s\n\nТы — тайный Санта для:\n🎁 %s\n\n📝 Его список желаний:\n%s\n\n✨ Остаётся выбрать подарок, подписать его и положить под ёлку 27го декабря на нашей вечеринке 🎄",
 		header, displayName(a.Receiver), photoNote(a.Receiver))
 }
 

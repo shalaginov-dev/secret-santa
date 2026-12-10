@@ -22,7 +22,8 @@ const (
 	cbFinish   = "a:cancel"
 	cbRedrawOK = "c:redraw"
 	cbFinishOK = "c:cancel"
-	cbNo       = "c:no"
+	cbLeaveOK  = "m:leave_ok"
+	cbNo       = "m:no"
 	cbSkip     = "s:skip"
 )
 
