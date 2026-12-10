@@ -7,13 +7,15 @@ import (
 )
 
 const participantSelect = `
-	SELECT p.game_id, p.user_id, u.username, u.full_name, p.wishlist, p.joined_at
+	SELECT p.game_id, p.user_id, u.username, u.full_name, p.display_name,
+	       p.wishlist, p.wishlist_photo_id, p.joined_at
 	FROM participants p
 	JOIN users u ON u.id = p.user_id`
 
 func scanParticipant(r rowScanner) (*Participant, error) {
 	var p Participant
-	err := r.Scan(&p.GameID, &p.UserID, &p.Username, &p.FullName, &p.Wishlist, &p.JoinedAt)
+	err := r.Scan(&p.GameID, &p.UserID, &p.Username, &p.FullName, &p.DisplayName,
+		&p.Wishlist, &p.PhotoID, &p.JoinedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -43,30 +45,85 @@ func (s *Store) Join(ctx context.Context, gameID, userID int64) error {
 	})
 }
 
-// Leave убирает участника из игры (только пока игра open).
-// Его исключения удаляются каскадно. Ошибки: ErrGameNotOpen, ErrNotFound.
-func (s *Store) Leave(ctx context.Context, gameID, userID int64) error {
-	return s.withTx(ctx, func(tx *sql.Tx) error {
-		if err := requireOpen(ctx, tx, gameID); err != nil {
+// LeaveResult описывает последствия выхода участника из игры.
+type LeaveResult struct {
+	// Drawn — выход произошёл после жеребьёвки (цепочка назначений сломана,
+	// нужна повторная жеребьёвка).
+	Drawn bool
+	// GiverID — кто дарил подарок ушедшему (0, если не было).
+	GiverID int64
+	// ReceiverID — кому дарил ушедший (0, если не было).
+	ReceiverID int64
+}
+
+// Leave убирает участника из игры. Разрешено, пока игра open или drawn.
+// Назначения и запреты ушедшего удаляются каскадно. После жеребьёвки в результате
+// возвращаются его даритель и получатель, чтобы бот мог их предупредить.
+// Ошибки: ErrGameNotOpen (игра завершена или отменена), ErrNotFound.
+func (s *Store) Leave(ctx context.Context, gameID, userID int64) (LeaveResult, error) {
+	var res LeaveResult
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		status, err := lockGame(ctx, tx, gameID)
+		if err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx,
+		if status != StatusOpen && status != StatusDrawn {
+			return ErrGameNotOpen
+		}
+
+		if status == StatusDrawn {
+			res.Drawn = true
+			err := tx.QueryRowContext(ctx,
+				`SELECT giver_id FROM assignments WHERE game_id = $1 AND receiver_id = $2`,
+				gameID, userID).Scan(&res.GiverID)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			err = tx.QueryRowContext(ctx,
+				`SELECT receiver_id FROM assignments WHERE game_id = $1 AND giver_id = $2`,
+				gameID, userID).Scan(&res.ReceiverID)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+
+		del, err := tx.ExecContext(ctx,
 			`DELETE FROM participants WHERE game_id = $1 AND user_id = $2`, gameID, userID)
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
+		if n, _ := del.RowsAffected(); n == 0 {
 			return ErrNotFound
 		}
 		return nil
 	})
+	if err != nil {
+		return LeaveResult{}, err
+	}
+	return res, nil
 }
 
-// SetWishlist сохраняет вишлист участника. Доступно в любом статусе игры.
-func (s *Store) SetWishlist(ctx context.Context, gameID, userID int64, wishlist string) error {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE participants SET wishlist = $3 WHERE game_id = $1 AND user_id = $2`,
-		gameID, userID, wishlist)
+// SetWishlist сохраняет вишлист участника: текст и, если есть, фото (Telegram file_id).
+// Доступно в любом статусе игры.
+func (s *Store) SetWishlist(ctx context.Context, gameID, userID int64, wishlist, photoID string) error {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE participants SET wishlist = $3, wishlist_photo_id = $4
+		WHERE game_id = $1 AND user_id = $2`,
+		gameID, userID, wishlist, photoID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetDisplayName сохраняет имя, под которым участник подписан в комнате.
+func (s *Store) SetDisplayName(ctx context.Context, gameID, userID int64, name string) error {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE participants SET display_name = $3
+		WHERE game_id = $1 AND user_id = $2`, gameID, userID, name)
 	if err != nil {
 		return err
 	}
@@ -102,15 +159,28 @@ func (s *Store) Participants(ctx context.Context, gameID int64) ([]Participant, 
 	return out, rows.Err()
 }
 
+// requireActive блокирует игру и проверяет, что она в статусе open или drawn.
+// Запреты можно менять и после жеребьёвки: они учитываются при повторной.
+func requireActive(ctx context.Context, tx *sql.Tx, gameID int64) error {
+	status, err := lockGame(ctx, tx, gameID)
+	if err != nil {
+		return err
+	}
+	if status != StatusOpen && status != StatusDrawn {
+		return ErrGameNotOpen
+	}
+	return nil
+}
+
 // AddExclusion запрещает giver вытягивать receiver. При mutual == true
 // добавляется и обратный запрет (удобно для пар). Оба должны быть участниками
-// игры (иначе ErrNotFound), игра должна быть open (иначе ErrGameNotOpen).
+// игры (иначе ErrNotFound), игра должна быть open или drawn (иначе ErrGameNotOpen).
 func (s *Store) AddExclusion(ctx context.Context, gameID, giverID, receiverID int64, mutual bool) error {
 	if giverID == receiverID {
 		return ErrSelfPair
 	}
 	return s.withTx(ctx, func(tx *sql.Tx) error {
-		if err := requireOpen(ctx, tx, gameID); err != nil {
+		if err := requireActive(ctx, tx, gameID); err != nil {
 			return err
 		}
 		pairs := [][2]int64{{giverID, receiverID}}
@@ -135,7 +205,7 @@ func (s *Store) AddExclusion(ctx context.Context, gameID, giverID, receiverID in
 // RemoveExclusion снимает запрет (и обратный при mutual). Отсутствие записи не ошибка.
 func (s *Store) RemoveExclusion(ctx context.Context, gameID, giverID, receiverID int64, mutual bool) error {
 	return s.withTx(ctx, func(tx *sql.Tx) error {
-		if err := requireOpen(ctx, tx, gameID); err != nil {
+		if err := requireActive(ctx, tx, gameID); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `

@@ -75,7 +75,8 @@ func (s *Store) Draw(ctx context.Context, gameID int64) (int, error) {
 
 const assignmentSelect = `
 	SELECT a.game_id, a.giver_id, a.notified_at,
-	       p.user_id, u.username, u.full_name, p.wishlist, p.joined_at
+	       p.user_id, u.username, u.full_name, p.display_name,
+	       p.wishlist, p.wishlist_photo_id, p.joined_at
 	FROM assignments a
 	JOIN participants p ON p.game_id = a.game_id AND p.user_id = a.receiver_id
 	JOIN users u ON u.id = p.user_id`
@@ -83,8 +84,8 @@ const assignmentSelect = `
 func scanAssignment(r rowScanner) (*Assignment, error) {
 	var a Assignment
 	err := r.Scan(&a.GameID, &a.GiverID, &a.NotifiedAt,
-		&a.Receiver.UserID, &a.Receiver.Username, &a.Receiver.FullName,
-		&a.Receiver.Wishlist, &a.Receiver.JoinedAt)
+		&a.Receiver.UserID, &a.Receiver.Username, &a.Receiver.FullName, &a.Receiver.DisplayName,
+		&a.Receiver.Wishlist, &a.Receiver.PhotoID, &a.Receiver.JoinedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -100,6 +101,18 @@ func scanAssignment(r rowScanner) (*Assignment, error) {
 func (s *Store) AssignmentFor(ctx context.Context, gameID, giverID int64) (*Assignment, error) {
 	return scanAssignment(s.db.QueryRowContext(ctx,
 		assignmentSelect+` WHERE a.game_id = $1 AND a.giver_id = $2`, gameID, giverID))
+}
+
+// GiverOf возвращает ID того, кто дарит подарок receiverID (его Санты) или ErrNotFound.
+func (s *Store) GiverOf(ctx context.Context, gameID, receiverID int64) (int64, error) {
+	var giver int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT giver_id FROM assignments WHERE game_id = $1 AND receiver_id = $2`,
+		gameID, receiverID).Scan(&giver)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return giver, err
 }
 
 // PendingNotifications возвращает назначения, о которых даритель ещё не уведомлён.

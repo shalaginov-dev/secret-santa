@@ -44,19 +44,34 @@ type CreateGameParams struct {
 	EventDate   *time.Time
 }
 
-// CreateGame создаёт игру в статусе open. Если уже есть активная игра,
-// возвращает ErrActiveGameExists. Создатель должен существовать в users.
-func (s *Store) CreateGame(ctx context.Context, p CreateGameParams) (*Game, error) {
+// CreateGameWithCaptain создаёт игру в статусе open и сразу добавляет создателя
+// первым участником (капитаном) с его вишлистом и именем — всё в одной транзакции,
+// поэтому не бывает игры без капитана. Если уже есть активная игра, возвращает
+// ErrActiveGameExists. Создатель должен существовать в users.
+func (s *Store) CreateGameWithCaptain(ctx context.Context, p CreateGameParams, captain Profile) (*Game, error) {
 	for range 5 {
 		code, err := newInviteCode()
 		if err != nil {
 			return nil, err
 		}
-		g, err := scanGame(s.db.QueryRowContext(ctx, `
-			INSERT INTO games (owner_id, name, description, budget, event_date, invite_code)
-			VALUES ($1, $2, $3, $4, $5, $6)
-			RETURNING `+gameColumns,
-			p.OwnerID, p.Name, p.Description, p.Budget, p.EventDate, code))
+
+		var g *Game
+		err = s.withTx(ctx, func(tx *sql.Tx) error {
+			var err error
+			g, err = scanGame(tx.QueryRowContext(ctx, `
+				INSERT INTO games (owner_id, name, description, budget, event_date, invite_code)
+				VALUES ($1, $2, $3, $4, $5, $6)
+				RETURNING `+gameColumns,
+				p.OwnerID, p.Name, p.Description, p.Budget, p.EventDate, code))
+			if err != nil {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, `
+				INSERT INTO participants (game_id, user_id, wishlist, wishlist_photo_id, display_name)
+				VALUES ($1, $2, $3, $4, $5)`,
+				g.ID, p.OwnerID, captain.Wishlist, captain.PhotoID, captain.DisplayName)
+			return err
+		})
 		switch {
 		case err == nil:
 			return g, nil
@@ -69,6 +84,19 @@ func (s *Store) CreateGame(ctx context.Context, p CreateGameParams) (*Game, erro
 		}
 	}
 	return nil, errors.New("store: could not generate a unique invite code")
+}
+
+// DeleteGame полностью удаляет игру вместе с участниками, назначениями и запретами
+// (каскадом). После этого можно создавать новую игру.
+func (s *Store) DeleteGame(ctx context.Context, gameID int64) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM games WHERE id = $1`, gameID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // ActiveGame возвращает единственную активную игру (open или drawn) или ErrNotFound.

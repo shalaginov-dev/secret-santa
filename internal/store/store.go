@@ -61,12 +61,30 @@ type Game struct {
 
 // Participant — участник игры вместе с данными пользователя.
 type Participant struct {
-	GameID   int64
-	UserID   int64
-	Username string
-	FullName string
-	Wishlist string
-	JoinedAt time.Time
+	GameID      int64
+	UserID      int64
+	Username    string
+	FullName    string // имя из профиля Telegram
+	DisplayName string // имя, под которым человек подписан в комнате
+	Wishlist    string
+	PhotoID     string // Telegram file_id фото к вишлисту, если есть
+	JoinedAt    time.Time
+}
+
+// Name возвращает имя для показа другим участникам: подпись в комнате,
+// а если её нет — имя из профиля Telegram.
+func (p Participant) Name() string {
+	if p.DisplayName != "" {
+		return p.DisplayName
+	}
+	return p.FullName
+}
+
+// Profile — данные участника, которые он вводит при вступлении.
+type Profile struct {
+	Wishlist    string
+	PhotoID     string
+	DisplayName string
 }
 
 // Assignment — «giver дарит подарок Receiver».

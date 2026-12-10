@@ -1,0 +1,128 @@
+// Package bot — Telegram-обработчики бота Тайного Санты поверх internal/store.
+//
+// Управление построено на кнопках: постоянная Reply-клавиатура («Меню игры»)
+// и инлайн-меню. Вступить в игру можно только по ссылке-приглашению.
+// Многошаговые диалоги («жду ввод») запоминаются в БД (таблица user_states).
+package bot
+
+import (
+	"context"
+	"errors"
+	"log"
+	"strings"
+	"time"
+
+	tele "gopkg.in/telebot.v3"
+
+	"github.com/shalaginov-dev/secret-santa/internal/store"
+)
+
+// Bot связывает telebot, хранилище и список админов.
+type Bot struct {
+	tb     *tele.Bot
+	store  *store.Store
+	admins map[int64]bool
+	ui     *uiState
+}
+
+// New создаёт обработчики. admins — множество Telegram ID из ADMIN_IDS.
+func New(tb *tele.Bot, st *store.Store, admins map[int64]bool) *Bot {
+	return &Bot{tb: tb, store: st, admins: admins, ui: newUIState()}
+}
+
+// Register подключает middleware и обработчики.
+func (b *Bot) Register() {
+	b.tb.Use(b.middleware)
+
+	b.tb.Handle("/start", b.cmdStart)
+	b.tb.Handle(tele.OnText, b.onText)
+	b.tb.Handle(tele.OnPhoto, b.onPhoto)
+	b.tb.Handle(tele.OnCallback, b.onCallback)
+
+	// Управление кнопками: в меню команд оставляем только /start
+	// (это же перезаписывает список команд, который мог остаться от прошлой версии).
+	if err := b.tb.SetCommands([]tele.Command{{Text: "start", Description: "Начать"}}); err != nil {
+		log.Printf("set commands: %v", err)
+	}
+}
+
+// middleware: работаем только в личке и при каждом обращении обновляем запись пользователя.
+func (b *Bot) middleware(next tele.HandlerFunc) tele.HandlerFunc {
+	return func(c tele.Context) error {
+		if c.Chat() == nil || c.Chat().Type != tele.ChatPrivate || c.Sender() == nil {
+			return nil
+		}
+		u := c.Sender()
+		ctx, cancel := reqCtx()
+		defer cancel()
+
+		fullName := strings.TrimSpace(u.FirstName + " " + u.LastName)
+		if err := b.store.UpsertUser(ctx, u.ID, u.Username, fullName); err != nil {
+			return b.internalErr(c, err)
+		}
+		return next(c)
+	}
+}
+
+func (b *Bot) isAdmin(c tele.Context) bool {
+	return c.Sender() != nil && b.admins[c.Sender().ID]
+}
+
+func reqCtx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 10*time.Second)
+}
+
+// internalErr логирует ошибку и отвечает пользователю без подробностей.
+func (b *Bot) internalErr(c tele.Context, err error) error {
+	log.Printf("handler error: %v", err)
+	return b.say(c, "Что-то пошло не так, попробуйте ещё раз чуть позже.")
+}
+
+// noGameText — ответ, когда активной игры нет.
+func noGameText(admin bool) string {
+	if admin {
+		return "Сейчас нет активной игры. Нажми «Меню игры», чтобы создать новую."
+	}
+	return "Сейчас нет активной игры. Вступить можно только по ссылке-приглашению — попроси её у организатора 🎄"
+}
+
+// activeGameErr отвечает на ошибку ActiveGame: нет игры — человеческое сообщение.
+func (b *Bot) activeGameErr(c tele.Context, err error) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return b.say(c, noGameText(b.isAdmin(c)), mainKeyboard())
+	}
+	return b.internalErr(c, err)
+}
+
+func (b *Bot) inviteLink(g *store.Game) string {
+	return "https://t.me/" + b.tb.Me.Username + "?start=" + g.InviteCode
+}
+
+// sendTo отправляет сообщение конкретному пользователю (рассылки, уведомления).
+// Как и обычные ответы бота, оно считается разовым: исчезнет, когда бот ответит этому
+// пользователю в следующий раз.
+func (b *Bot) sendTo(userID int64, text string, opts ...interface{}) error {
+	b.clearTransient(userID)
+	opts = append([]interface{}{tele.ModeHTML}, opts...)
+	m, err := b.tb.Send(&tele.User{ID: userID}, text, opts...)
+	if err != nil {
+		return err
+	}
+	b.ui.mu.Lock()
+	b.ui.last[userID] = append(b.ui.last[userID], m.ID)
+	b.ui.mu.Unlock()
+	return nil
+}
+
+// sendPhotoTo отправляет фото по Telegram file_id вдогонку к сообщению из sendTo.
+func (b *Bot) sendPhotoTo(userID int64, fileID, caption string) error {
+	ph := &tele.Photo{File: tele.File{FileID: fileID}, Caption: caption}
+	m, err := b.tb.Send(&tele.User{ID: userID}, ph, tele.ModeHTML)
+	if err != nil {
+		return err
+	}
+	b.ui.mu.Lock()
+	b.ui.last[userID] = append(b.ui.last[userID], m.ID)
+	b.ui.mu.Unlock()
+	return nil
+}

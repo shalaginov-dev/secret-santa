@@ -10,6 +10,9 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/pressly/goose/v3"
 	tele "gopkg.in/telebot.v3"
+
+	"github.com/shalaginov-dev/secret-santa/internal/bot"
+	"github.com/shalaginov-dev/secret-santa/internal/store"
 )
 
 func main() {
@@ -23,6 +26,14 @@ func main() {
 	dbDSN := os.Getenv("DB_DSN")
 	if dbDSN == "" {
 		log.Fatal("DB_DSN is not set")
+	}
+
+	admins, err := bot.ParseAdminIDs(os.Getenv("ADMIN_IDS"))
+	if err != nil {
+		log.Fatalf("ADMIN_IDS: %v", err)
+	}
+	if len(admins) == 0 {
+		log.Fatal("ADMIN_IDS is not set: at least one admin Telegram ID is required")
 	}
 
 	db, err := sql.Open("pgx", dbDSN)
@@ -49,15 +60,13 @@ func main() {
 		Poller: &tele.LongPoller{Timeout: 10 * time.Second},
 	}
 
-	b, err := tele.NewBot(pref)
+	tb, err := tele.NewBot(pref)
 	if err != nil {
 		log.Fatalf("failed to create bot: %v", err)
 	}
 
-	b.Handle("/start", func(c tele.Context) error {
-		return c.Send("Привет! Это бот для игры в Тайного Санту 🎅")
-	})
+	bot.New(tb, store.New(db), admins).Register()
 
-	log.Println("Bot started...")
-	b.Start()
+	log.Printf("Bot started as @%s (admins: %d)", tb.Me.Username, len(admins))
+	tb.Start()
 }
