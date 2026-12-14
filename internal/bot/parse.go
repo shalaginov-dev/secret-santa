@@ -37,12 +37,12 @@ func parseBudget(s string) (string, error) {
 
 	n, err := strconv.ParseInt(s, 10, 64)
 	if err != nil || n <= 0 || n > maxBudgetDong/mult {
-		return "", errors.New("Напиши сумму в донгах числом, например 300000")
+		return "", errors.New("Напиши сумму числом, например 300000")
 	}
 	return strconv.FormatInt(n*mult, 10), nil
 }
 
-// formatDong форматирует бюджет для показа: «300000» -> «₫300 000».
+// formatDong форматирует бюджет для показа: «300000» -> «300 000».
 // Если в базе лежит не число (старые данные), возвращает строку как есть.
 func formatDong(budget string) string {
 	if budget == "" {
@@ -54,13 +54,12 @@ func formatDong(budget string) string {
 		}
 	}
 	var sb strings.Builder
-	sb.WriteString("₫")
 	first := len(budget) % 3
 	if first > 0 {
 		sb.WriteString(budget[:first])
 	}
 	for i := first; i < len(budget); i += 3 {
-		if sb.Len() > len("₫") {
+		if sb.Len() > 0 {
 			sb.WriteString(" ")
 		}
 		sb.WriteString(budget[i : i+3])

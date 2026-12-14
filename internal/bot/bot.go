@@ -1,7 +1,6 @@
 // Package bot — Telegram-обработчики бота Тайного Санты поверх internal/store.
 //
-// Управление построено на кнопках: постоянная Reply-клавиатура («Меню игры»)
-// и инлайн-меню. Вступить в игру можно только по ссылке-приглашению.
+// Управление построено на инлайн-кнопках, меню вызывается командой /menu. Вступить в игру можно только по ссылке-приглашению.
 // Многошаговые диалоги («жду ввод») запоминаются в БД (таблица user_states).
 package bot
 
@@ -35,13 +34,16 @@ func (b *Bot) Register() {
 	b.tb.Use(b.middleware)
 
 	b.tb.Handle("/start", b.cmdStart)
+	b.tb.Handle("/menu", b.cmdMenu)
 	b.tb.Handle(tele.OnText, b.onText)
 	b.tb.Handle(tele.OnPhoto, b.onPhoto)
 	b.tb.Handle(tele.OnCallback, b.onCallback)
 
-	// Управление кнопками: в меню команд оставляем только /start
-	// (это же перезаписывает список команд, который мог остаться от прошлой версии).
-	if err := b.tb.SetCommands([]tele.Command{{Text: "start", Description: "Начать"}}); err != nil {
+	// Список перезаписывает команды, которые могли остаться от прошлой версии.
+	if err := b.tb.SetCommands([]tele.Command{
+		{Text: "menu", Description: "Меню игры"},
+		{Text: "start", Description: "Начать"},
+	}); err != nil {
 		log.Printf("set commands: %v", err)
 	}
 }
@@ -76,11 +78,6 @@ func (b *Bot) isAdmin(ctx context.Context, uid int64) (bool, error) {
 	return b.store.IsAdmin(ctx, uid)
 }
 
-// keyboard — Reply-клавиатура пользователя.
-func (b *Bot) keyboard(uid int64) *tele.ReplyMarkup {
-	return mainKeyboard(b.isSuper(uid))
-}
-
 func reqCtx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 10*time.Second)
 }
@@ -94,7 +91,7 @@ func (b *Bot) internalErr(c tele.Context, err error) error {
 // noGameText — ответ, когда активной игры нет.
 func noGameText(admin bool) string {
 	if admin {
-		return "Сейчас нет активной игры. Нажми «Меню игры», чтобы создать новую."
+		return "Сейчас нет активной игры. Нажми /menu, чтобы создать новую."
 	}
 	return "Сейчас нет активной игры. Вступить можно только по ссылке-приглашению — попроси её у организатора 🎄"
 }
@@ -109,7 +106,7 @@ func (b *Bot) activeGameErr(ctx context.Context, c tele.Context, err error) erro
 	if err != nil {
 		return b.internalErr(c, err)
 	}
-	return b.say(c, noGameText(admin), b.keyboard(uid))
+	return b.say(c, noGameText(admin))
 }
 
 func (b *Bot) inviteLink(g *store.Game) string {

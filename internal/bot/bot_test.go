@@ -83,10 +83,10 @@ func TestParseBudget(t *testing.T) {
 func TestFormatDong(t *testing.T) {
 	cases := map[string]string{
 		"":        "",
-		"300000":  "₫300 000",
-		"1000":    "₫1 000",
-		"500":     "₫500",
-		"1500000": "₫1 500 000",
+		"300000":  "300 000",
+		"1000":    "1 000",
+		"500":     "500",
+		"1500000": "1 500 000",
 		"20 USD":  "20 USD", // старые нечисловые данные показываем как есть
 	}
 	for in, want := range cases {
@@ -198,7 +198,7 @@ func TestMyGiftText(t *testing.T) {
 	a := store.Assignment{Receiver: store.Participant{UserID: 5, Username: "carol", DisplayName: "Каролина"}}
 
 	msg := myGiftText(g, a)
-	for _, want := range []string{"🎅 Ты Тайный Санта для:", "🎁 @carol (Каролина)", "💰 Бюджет: ₫300 000", "Вишлист пока пустой"} {
+	for _, want := range []string{"🎅 Ты Тайный Санта для:", "🎁 @carol (Каролина)", "💰 Бюджет: 300 000", "Вишлист пока пустой"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("misses %q:\n%s", want, msg)
 		}
@@ -245,7 +245,7 @@ func TestInviteText(t *testing.T) {
 	for _, want := range []string{
 		"🎅 Хо-хо-хо! Тебя зовут сыграть в Тайного Санту 🎄",
 		"Организатор: @HelenaCoach",
-		"💰 Бюджет на подарок: ₫300 000",
+		"💰 Бюджет на подарок: 300 000",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("misses %q:\n%s", want, msg)
@@ -265,27 +265,18 @@ func TestCreateDataRoundTrip(t *testing.T) {
 }
 
 func TestKeyboards(t *testing.T) {
-	kb := mainKeyboard(false)
-	if len(kb.ReplyKeyboard) != 1 || len(kb.ReplyKeyboard[0]) != 1 || kb.ReplyKeyboard[0][0].Text != "Меню игры" {
-		t.Fatalf("unexpected reply keyboard: %+v", kb.ReplyKeyboard)
-	}
-	super := mainKeyboard(true)
-	if len(super.ReplyKeyboard[0]) != 2 || super.ReplyKeyboard[0][1].Text != "Список игр" {
-		t.Fatalf("super reply keyboard: %+v", super.ReplyKeyboard)
-	}
-
 	if n := len(inlineMenu(false, false, 1).InlineKeyboard); n != 4 {
 		t.Fatalf("participant menu: %d buttons, want 4", n)
 	}
 	if n := len(noGameMenu(false).InlineKeyboard); n != 1 {
 		t.Fatalf("admin without game: %d buttons, want 1", n)
 	}
-	if n := len(noGameMenu(true).InlineKeyboard); n != 3 {
-		t.Fatalf("super without game: %d buttons, want 3", n)
+	if n := len(noGameMenu(true).InlineKeyboard); n != 4 {
+		t.Fatalf("super without game: %d buttons, want 4", n)
 	}
 	captain := inlineMenu(true, true, 1)
-	if len(captain.InlineKeyboard) != 12 {
-		t.Fatalf("super captain menu: %d buttons, want 12", len(captain.InlineKeyboard))
+	if len(captain.InlineKeyboard) != 13 {
+		t.Fatalf("super captain menu: %d buttons, want 13", len(captain.InlineKeyboard))
 	}
 
 	seen := map[string]bool{}

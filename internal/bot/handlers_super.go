@@ -14,20 +14,13 @@ import (
 
 // Действия главного админа. Права проверяются до вызова этих функций.
 
-// showGames — кнопка «Список игр».
-func (b *Bot) showGames(c tele.Context) error {
-	ctx, cancel := reqCtx()
-	defer cancel()
-	uid := c.Sender().ID
-
-	_ = b.store.ClearState(ctx, uid)
-	_ = c.Delete() // убираем из чата нажатую пользователем кнопку-сообщение
-
+// showGames — «Список игр».
+func (b *Bot) showGames(ctx context.Context, c tele.Context) error {
 	games, err := b.store.ActiveGames(ctx)
 	if err != nil {
 		return b.internalErr(c, err)
 	}
-	return b.say(c, gamesText(games), tele.ModeHTML, b.keyboard(uid))
+	return b.say(c, gamesText(games), tele.ModeHTML)
 }
 
 // askAdminAdd — «Добавить админа».
@@ -56,23 +49,23 @@ func (b *Bot) onAdminAddInput(ctx context.Context, c tele.Context, text string) 
 	name := handleOf(u.ID, u.Username, u.FullName)
 	if b.isSuper(u.ID) {
 		_ = b.store.ClearState(ctx, uid)
-		return b.say(c, "Это главный админ, добавлять его не нужно 🙂", b.keyboard(uid))
+		return b.say(c, "Это главный админ, добавлять его не нужно 🙂")
 	}
 
 	err = b.store.AddAdmin(ctx, u.ID)
 	if errors.Is(err, store.ErrAlreadyAdmin) {
 		_ = b.store.ClearState(ctx, uid)
-		return b.say(c, name+" уже админ 🙂", tele.ModeHTML, b.keyboard(uid))
+		return b.say(c, name+" уже админ 🙂", tele.ModeHTML)
 	}
 	if err != nil {
 		return b.internalErr(c, err)
 	}
 	_ = b.store.ClearState(ctx, uid)
 
-	if err := b.sendTo(u.ID, "👑 Тебя назначили админом: теперь ты можешь создать свою игру. Нажми «Меню игры»."); err != nil {
+	if err := b.sendTo(u.ID, "👑 Тебя назначили админом: теперь ты можешь создать свою игру. Нажми /menu."); err != nil {
 		log.Printf("notify new admin %d: %v", u.ID, err)
 	}
-	return b.say(c, "✅ "+name+" теперь админ 👑", tele.ModeHTML, b.keyboard(uid))
+	return b.say(c, "✅ "+name+" теперь админ 👑", tele.ModeHTML)
 }
 
 // findUsers ищет людей по числовому ID или по @нику.
@@ -144,7 +137,7 @@ func (b *Bot) removeAdmin(ctx context.Context, c tele.Context, adminID, gameID i
 	switch {
 	case err == nil:
 	case errors.Is(err, store.ErrNotFound):
-		return b.say(c, name+" уже не админ 🙂", tele.ModeHTML, b.keyboard(uid))
+		return b.say(c, name+" уже не админ 🙂", tele.ModeHTML)
 	case errors.Is(err, store.ErrAdminHasGame):
 		return b.askAdminGameDelete(ctx, c, adminID, name)
 	default:
@@ -155,16 +148,11 @@ func (b *Bot) removeAdmin(ctx context.Context, c tele.Context, adminID, gameID i
 	b.dropMenu(adminID)
 
 	msg := "✅ " + name + " больше не админ."
-	notice := "👑 Ты больше не админ."
 	if removed != nil {
 		msg += fmt.Sprintf(" Игра «%s» удалена.", esc(removed.Name))
-		notice += fmt.Sprintf(" Игра «%s» удалена.", esc(removed.Name))
 		b.notifyGameEnded(removed.Name, removed.Members, adminID, uid)
 	}
-	if err := b.sendTo(adminID, notice); err != nil {
-		log.Printf("notify removed admin %d: %v", adminID, err)
-	}
-	return b.say(c, msg, tele.ModeHTML, b.keyboard(uid))
+	return b.say(c, msg, tele.ModeHTML)
 }
 
 func (b *Bot) askAdminGameDelete(ctx context.Context, c tele.Context, adminID int64, name string) error {

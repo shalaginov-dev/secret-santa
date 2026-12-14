@@ -1,15 +1,10 @@
 package bot
 
 import (
+	"slices"
 	"strconv"
 
 	tele "gopkg.in/telebot.v3"
-)
-
-// Кнопки постоянной Reply-клавиатуры (их текст приходит боту как обычное сообщение).
-const (
-	btnMenu  = "Меню игры"
-	btnGames = "Список игр" // только у главного админа
 )
 
 // Данные инлайн-кнопок: «m:» — меню участника, «a:» — действия админа, «c:» — подтверждения, «s:» — прочее.
@@ -27,6 +22,7 @@ const (
 	cbRedraw     = "a:redraw"
 	cbFinish     = "a:cancel"
 	cbCreate     = "a:create"
+	cbGames      = "a:games"
 	cbAdminAdd   = "a:admin_add"
 	cbAdminDel   = "a:admin_del"
 	cbAdminDelOK = "c:admin_del"
@@ -58,8 +54,9 @@ var captainExtra = []menuItem{
 	{"Повторить жеребьевку🔂🪅", cbRedraw},
 }
 
-// superItems — управление админами, только у главного админа.
+// superItems — только у главного админа.
 var superItems = []menuItem{
+	{"Список игр🧾", cbGames},
 	{"Добавить админа👑", cbAdminAdd},
 	{"Убрать админа🚶‍♂️‍➡️", cbAdminDel},
 }
@@ -71,21 +68,8 @@ func withID(data string, id int64) string {
 	return data + ":" + strconv.FormatInt(id, 10)
 }
 
-// mainKeyboard — постоянная Reply-клавиатура. Telegram держит её, пока бот её не уберёт,
-// поэтому достаточно отправлять её вместе с приветствием.
-func mainKeyboard(super bool) *tele.ReplyMarkup {
-	row := []tele.ReplyButton{{Text: btnMenu}}
-	if super {
-		row = append(row, tele.ReplyButton{Text: btnGames})
-	}
-	return &tele.ReplyMarkup{
-		ResizeKeyboard: true,
-		ReplyKeyboard:  [][]tele.ReplyButton{row},
-	}
-}
-
 // inlineMenu — инлайн-клавиатура «Меню игры»: у капитана свой набор, у участника свой.
-// Главному админу в обоих случаях добавляется управление админами.
+// Главному админу в обоих случаях добавляются список игр и управление админами.
 func inlineMenu(captain, super bool, gameID int64) *tele.ReplyMarkup {
 	items := append([]menuItem{}, userMenuItems...)
 	if captain {
@@ -101,7 +85,7 @@ func inlineMenu(captain, super bool, gameID int64) *tele.ReplyMarkup {
 	}
 
 	for i := range items {
-		if items[i].data != cbAdminAdd && items[i].data != cbAdminDel {
+		if !slices.Contains(superItems, items[i]) {
 			items[i].data = withID(items[i].data, gameID)
 		}
 	}
@@ -110,7 +94,7 @@ func inlineMenu(captain, super bool, gameID int64) *tele.ReplyMarkup {
 
 // noGameMenu — меню админа, у которого нет игры.
 func noGameMenu(super bool) *tele.ReplyMarkup {
-	items := []menuItem{{"Создать игру", cbCreate}}
+	items := []menuItem{{"Создать игру☑️", cbCreate}}
 	if super {
 		items = append(items, superItems...)
 	}

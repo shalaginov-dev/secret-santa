@@ -152,7 +152,7 @@ func (b *Bot) notifyAndReport(c tele.Context, g *store.Game, drawNumber int) err
 
 	text := fmt.Sprintf("Разослано: %d из %d ✅", sent, len(pending))
 	if len(failed) > 0 {
-		text += fmt.Sprintf("\n\nНе доставлено (%d): %s\nОбычно это значит, что человек заблокировал бота. Пусть разблокирует его и нажмёт /start, потом нажми «Повторить рассылку». Результат он в любом случае может посмотреть сам: «Меню игры» → «Кому я дарю подарок?».",
+		text += fmt.Sprintf("\n\nНе доставлено (%d): %s\nОбычно это значит, что человек заблокировал бота. Пусть разблокирует его и нажмёт /start, потом нажми «Повторить рассылку». Результат он в любом случае может посмотреть сам: /menu → «Кому я дарю подарок?».",
 			len(failed), strings.Join(failed, ", "))
 	}
 	return b.sayMore(c, text, tele.ModeHTML)
@@ -178,7 +178,7 @@ func (b *Bot) confirmFinish(ctx context.Context, c tele.Context, g *store.Game) 
 		ids = append(ids, p.UserID)
 	}
 	b.notifyGameEnded(g.Name, ids, c.Sender().ID)
-	return b.say(c, "Игра завершена 🎄 Чтобы создать новую, нажми «Меню игры».", b.keyboard(c.Sender().ID))
+	return b.say(c, "Игра завершена 🎄 Чтобы создать новую, нажми /menu.")
 }
 
 // notifyGameEnded убирает меню у участников удалённой игры и сообщает им об этом.

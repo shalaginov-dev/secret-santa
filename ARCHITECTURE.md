@@ -42,7 +42,7 @@ users ── admins (user_id)
 | Таблица | Ключевые поля |
 |---|---|
 | `users` | `id` (Telegram ID), `username`, `full_name`, `created_at` |
-| `games` | `id`, `owner_id`, `name`, `budget` (строка из цифр, донги), `invite_code` (уникальный), `status`, `draw_count`, `drawn_at` |
+| `games` | `id`, `owner_id`, `name`, `budget` (строка из цифр), `invite_code` (уникальный), `status`, `draw_count`, `drawn_at` |
 | `participants` | PK `(game_id, user_id)`, `wishlist`, `wishlist_photo_id` (Telegram file_id), `display_name`, `joined_at` |
 | `assignments` | PK `(game_id, giver_id)`, `receiver_id`, `notified_at` |
 | `exclusions` | PK `(game_id, giver_id, receiver_id)` |
@@ -60,7 +60,7 @@ users ── admins (user_id)
 
 ## Потоки данных
 
-**Создание игры (админ).** `/start` или «Меню игры» → кнопка «Создать игру» → диалог в `user_states` (название → бюджет → вишлист → имя) → на последнем шаге `CreateGameWithCaptain` одной транзакцией создаёт игру и капитана → ссылка-приглашение показывается в шапке меню.
+**Создание игры (админ).** `/start` или `/menu` → кнопка «Создать игру» → диалог в `user_states` (название → бюджет → вишлист → имя) → на последнем шаге `CreateGameWithCaptain` одной транзакцией создаёт игру и капитана → ссылка-приглашение показывается в шапке меню.
 
 **Управление админами (главный).** «Добавить админа» → ник или ID человека, уже писавшего боту → `AddAdmin`. «Убрать админа» → `RemoveAdmin`; если у админа идёт игра, сначала подтверждение, затем игра удаляется вместе с ним.
 
