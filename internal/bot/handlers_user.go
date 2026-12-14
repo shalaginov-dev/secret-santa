@@ -12,15 +12,15 @@ import (
 	"github.com/shalaginov-dev/secret-santa/internal/store"
 )
 
-// gameOrReply возвращает активную игру. Если игры нет или произошла ошибка,
+// gameOrReply возвращает активную игру пользователя. Если игры нет или произошла ошибка,
 // сам отвечает пользователю, сбрасывает его диалог и возвращает ok == false.
 func (b *Bot) gameOrReply(ctx context.Context, c tele.Context) (*store.Game, bool) {
-	g, err := b.store.ActiveGame(ctx)
+	g, err := b.store.ActiveGameByUser(ctx, c.Sender().ID)
 	if err == nil {
 		return g, true
 	}
 	_ = b.store.ClearState(ctx, c.Sender().ID)
-	if replyErr := b.activeGameErr(c, err); replyErr != nil {
+	if replyErr := b.activeGameErr(ctx, c, err); replyErr != nil {
 		log.Printf("reply: %v", replyErr)
 	}
 	return nil, false
@@ -28,8 +28,8 @@ func (b *Bot) gameOrReply(ctx context.Context, c tele.Context) (*store.Game, boo
 
 // /start [код]
 //   - со ссылкой-приглашением: вступление в игру и опрос (вишлист, имя);
-//   - у админа без игры: создание игры;
-//   - иначе: приветствие и меню.
+//   - у участника игры и у админа: приветствие и меню;
+//   - иначе: подсказка про ссылку-приглашение.
 func (b *Bot) cmdStart(c tele.Context) error {
 	ctx, cancel := reqCtx()
 	defer cancel()
@@ -41,29 +41,26 @@ func (b *Bot) cmdStart(c tele.Context) error {
 		return b.startByInvite(ctx, c, code)
 	}
 
-	g, err := b.store.ActiveGame(ctx)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return b.internalErr(c, err)
-	}
-	hasGame := err == nil
-
-	if b.isAdmin(c) {
-		if !hasGame {
-			return b.startCreateFlow(ctx, c)
-		}
+	_, err := b.store.ActiveGameByUser(ctx, uid)
+	if err == nil {
 		return b.greetAndMenu(c)
 	}
-
-	if hasGame {
-		if _, err := b.store.Participant(ctx, g.ID, uid); err == nil {
-			return b.greetAndMenu(c)
-		}
+	if !errors.Is(err, store.ErrNotFound) {
+		return b.internalErr(c, err)
 	}
-	return b.say(c, "🎅 Хо-хо-хо! Это бот для игры в Тайного Санту 🎄\n\nВступить в игру можно только по ссылке-приглашению — попроси её у организатора.", mainKeyboard())
+
+	admin, err := b.isAdmin(ctx, uid)
+	if err != nil {
+		return b.internalErr(c, err)
+	}
+	if admin {
+		return b.greetAndMenu(c)
+	}
+	return b.say(c, "🎅 Хо-хо-хо! Это бот для игры в Тайного Санту 🎄\n\nВступить в игру можно только по ссылке-приглашению — попроси её у организатора.", b.keyboard(uid))
 }
 
 func (b *Bot) greetAndMenu(c tele.Context) error {
-	if err := b.say(c, "🎅 Хо-хо-хо! Кнопки внизу всегда под рукой 👇", mainKeyboard()); err != nil {
+	if err := b.say(c, "🎅 Хо-хо-хо! Кнопки внизу всегда под рукой 👇", b.keyboard(c.Sender().ID)); err != nil {
 		return err
 	}
 	return b.showMenu(c)
@@ -71,10 +68,19 @@ func (b *Bot) greetAndMenu(c tele.Context) error {
 
 // startCreateFlow запускает диалог создания игры: название → бюджет → вишлист → имя.
 func (b *Bot) startCreateFlow(ctx context.Context, c tele.Context) error {
-	if err := b.store.SetState(ctx, c.Sender().ID, stCreateName, ""); err != nil {
+	uid := c.Sender().ID
+	_, err := b.store.ActiveGameByUser(ctx, uid)
+	if err == nil {
+		return b.say(c, "Ты уже в игре, а быть можно только в одной 🎄", b.keyboard(uid))
+	}
+	if !errors.Is(err, store.ErrNotFound) {
 		return b.internalErr(c, err)
 	}
-	return b.say(c, textAskGameName, mainKeyboard())
+	if err := b.store.SetState(ctx, uid, stCreateName, ""); err != nil {
+		return b.internalErr(c, err)
+	}
+	b.dropMenu(uid)
+	return b.say(c, textAskGameName, b.keyboard(uid))
 }
 
 func (b *Bot) startByInvite(ctx context.Context, c tele.Context, code string) error {
@@ -82,7 +88,7 @@ func (b *Bot) startByInvite(ctx context.Context, c tele.Context, code string) er
 
 	g, err := b.store.GameByInviteCode(ctx, code)
 	if errors.Is(err, store.ErrNotFound) {
-		return b.say(c, "Игра по этой ссылке не найдена 🤔 Уточни ссылку у организатора.", mainKeyboard())
+		return b.say(c, "Игра по этой ссылке не найдена 🤔 Уточни ссылку у организатора.", b.keyboard(uid))
 	}
 	if err != nil {
 		return b.internalErr(c, err)
@@ -92,12 +98,23 @@ func (b *Bot) startByInvite(ctx context.Context, c tele.Context, code string) er
 	switch {
 	case err == nil:
 	case errors.Is(err, store.ErrAlreadyJoined):
-		if err := b.say(c, fmt.Sprintf("Ты уже в игре «%s» 🎄", esc(g.Name)), tele.ModeHTML, mainKeyboard()); err != nil {
+		if err := b.say(c, fmt.Sprintf("Ты уже в игре «%s» 🎄", esc(g.Name)), tele.ModeHTML, b.keyboard(uid)); err != nil {
 			return err
 		}
 		return b.showMenu(c)
+	case errors.Is(err, store.ErrInOtherGame):
+		current, ok := b.gameOrReply(ctx, c)
+		if !ok {
+			return nil
+		}
+		hint := "выйди из неё: «Меню игры» → «Покинуть игру»"
+		if current.OwnerID == uid {
+			hint = "заверши свою: «Меню игры» → «Завершить игру»"
+		}
+		return b.say(c, fmt.Sprintf("Ты уже в игре «%s», а быть можно только в одной 🎄 Чтобы вступить в другую, сначала %s.",
+			esc(current.Name), hint), tele.ModeHTML, b.keyboard(uid))
 	case errors.Is(err, store.ErrGameNotOpen):
-		return b.say(c, "Набор участников в эту игру уже закрыт 🎄", mainKeyboard())
+		return b.say(c, "Набор участников в эту игру уже закрыт 🎄", b.keyboard(uid))
 	default:
 		return b.internalErr(c, err)
 	}
@@ -113,7 +130,7 @@ func (b *Bot) startByInvite(ctx context.Context, c tele.Context, code string) er
 		return b.internalErr(c, err)
 	}
 	// Приглашение остаётся в чате, а вопрос про вишлист (с кнопкой «Пропустить») идёт отдельным сообщением.
-	if err := c.Send(inviteText(g, organizer), tele.ModeHTML, mainKeyboard()); err != nil {
+	if err := c.Send(inviteText(g, organizer), tele.ModeHTML, b.keyboard(uid)); err != nil {
 		return err
 	}
 	return b.say(c, textAskWishlist, skipKeyboard())
@@ -129,19 +146,22 @@ func (b *Bot) onMenuButton(c tele.Context) error {
 	return b.showMenu(c)
 }
 
-// showMenu показывает инлайн-меню. Админу без игры вместо меню запускает создание игры.
+// showMenu показывает инлайн-меню. Админу без игры — меню с кнопкой «Создать игру».
 func (b *Bot) showMenu(c tele.Context) error {
 	ctx, cancel := reqCtx()
 	defer cancel()
 	uid := c.Sender().ID
-	admin := b.isAdmin(c)
 
-	g, err := b.store.ActiveGame(ctx)
+	admin, err := b.isAdmin(ctx, uid)
+	if err != nil {
+		return b.internalErr(c, err)
+	}
+	g, err := b.store.ActiveGameByUser(ctx, uid)
 	if errors.Is(err, store.ErrNotFound) {
 		if admin {
-			return b.startCreateFlow(ctx, c)
+			return b.showMenuMessage(uid, textNoGame, noGameMenu(b.isSuper(uid)))
 		}
-		return b.say(c, noGameText(false), mainKeyboard())
+		return b.say(c, noGameText(false), b.keyboard(uid))
 	}
 	if err != nil {
 		return b.internalErr(c, err)
@@ -151,37 +171,23 @@ func (b *Bot) showMenu(c tele.Context) error {
 	if err != nil {
 		return b.internalErr(c, err)
 	}
-	member := false
-	for _, p := range ps {
-		if p.UserID == uid {
-			member = true
-			break
-		}
-	}
-	if !member && !admin {
-		return b.say(c, "Ты пока не в игре. Вступить можно только по ссылке-приглашению — попроси её у организатора 🎄", mainKeyboard())
-	}
-
+	captain := admin && g.OwnerID == uid
 	link := ""
-	if admin {
+	if captain {
 		link = b.inviteLink(g)
 	}
-	return b.showMenuMessage(uid, menuText(g, len(ps), link), admin)
+	return b.showMenuMessage(uid, menuText(g, len(ps), link), inlineMenu(captain, b.isSuper(uid), g.ID))
 }
 
 // askLeave просит подтвердить выход, чтобы игрок не вышел случайным нажатием.
-func (b *Bot) askLeave(ctx context.Context, c tele.Context) error {
-	return b.say(c, "Точно хочешь покинуть игру? 🥺", confirmKeyboard("Да, выйти", cbLeaveOK))
+func (b *Bot) askLeave(c tele.Context, g *store.Game) error {
+	return b.say(c, "Точно хочешь покинуть игру? 🥺", confirmKeyboard("Да, выйти", withID(cbLeaveOK, g.ID)))
 }
 
-func (b *Bot) leaveGame(ctx context.Context, c tele.Context) error {
+func (b *Bot) leaveGame(ctx context.Context, c tele.Context, g *store.Game) error {
 	uid := c.Sender().ID
-	g, ok := b.gameOrReply(ctx, c)
-	if !ok {
-		return nil
-	}
 	if g.OwnerID == uid {
-		return b.say(c, "Капитан не может покинуть игру 🎅 Если игра не нужна — «Меню игры» → «Завершить игру».", mainKeyboard())
+		return b.say(c, "Капитан не может покинуть игру 🎅 Если игра не нужна — «Меню игры» → «Завершить игру».", b.keyboard(uid))
 	}
 
 	me, meErr := b.store.Participant(ctx, g.ID, uid)
@@ -189,9 +195,9 @@ func (b *Bot) leaveGame(ctx context.Context, c tele.Context) error {
 	switch {
 	case err == nil:
 	case errors.Is(err, store.ErrNotFound):
-		return b.say(c, "Ты и так не участвуешь в игре 🙂", mainKeyboard())
+		return b.say(c, "Ты и так не участвуешь в игре 🙂", b.keyboard(uid))
 	case errors.Is(err, store.ErrGameNotOpen):
-		return b.say(c, "Игра уже завершена.", mainKeyboard())
+		return b.say(c, "Игра уже завершена.", b.keyboard(uid))
 	default:
 		return b.internalErr(c, err)
 	}
@@ -199,7 +205,7 @@ func (b *Bot) leaveGame(ctx context.Context, c tele.Context) error {
 	b.dropMenu(uid)
 	b.refreshMenus(ctx, g)
 
-	if err := b.say(c, textFarewell, mainKeyboard()); err != nil {
+	if err := b.say(c, textFarewell, b.keyboard(uid)); err != nil {
 		return err
 	}
 
@@ -228,53 +234,88 @@ func (b *Bot) onCallback(c tele.Context) error {
 	if data == cbSkip {
 		return b.skipWishlist(ctx, c)
 	}
-	_ = b.store.ClearState(ctx, c.Sender().ID)
+	uid := c.Sender().ID
+	_ = b.store.ClearState(ctx, uid)
 
-	if (strings.HasPrefix(data, "a:") || strings.HasPrefix(data, "c:")) && !b.isAdmin(c) {
-		return b.say(c, "Эта кнопка только для организатора 🎅")
+	action, id, extra := parseCallback(data)
+	adminOnly := strings.HasPrefix(action, "a:") || strings.HasPrefix(action, "c:")
+	if adminOnly {
+		admin, err := b.isAdmin(ctx, uid)
+		if err != nil {
+			return b.internalErr(c, err)
+		}
+		if !admin {
+			return b.say(c, "Эта кнопка только для организатора 🎅")
+		}
 	}
 
-	switch data {
+	// Кнопки, не привязанные к игре пользователя.
+	switch action {
+	case cbNo:
+		return b.say(c, "Хорошо, ничего не меняю 👌")
+	case cbCreate:
+		return b.startCreateFlow(ctx, c)
+	case cbAdminAdd, cbAdminDel, cbAdminDelOK:
+		if !b.isSuper(uid) {
+			return b.say(c, "Эта кнопка только для главного админа 👑")
+		}
+		switch action {
+		case cbAdminAdd:
+			return b.askAdminAdd(ctx, c)
+		case cbAdminDel:
+			return b.askAdminDel(ctx, c)
+		default:
+			return b.removeAdmin(ctx, c, id, extra)
+		}
+	}
+
+	// Остальные кнопки относятся к конкретной игре.
+	g, ok := b.gameOrReply(ctx, c)
+	if !ok {
+		return nil
+	}
+	if id != g.ID {
+		return b.say(c, "Это старое меню. Нажми «Меню игры» 👇", b.keyboard(uid))
+	}
+	if adminOnly && g.OwnerID != uid {
+		return b.say(c, "Эта кнопка только для капитана игры 🎅")
+	}
+
+	switch action {
 	case cbGift:
-		return b.showGift(ctx, c)
+		return b.showGift(ctx, c, g)
 	case cbWish:
-		return b.askWishlistEdit(ctx, c)
+		return b.askWishlistEdit(ctx, c, g)
 	case cbList:
-		return b.showParticipants(ctx, c)
+		return b.showParticipants(ctx, c, g)
 	case cbLeave:
-		return b.askLeave(ctx, c)
+		return b.askLeave(c, g)
 	case cbLeaveOK:
-		return b.leaveGame(ctx, c)
+		return b.leaveGame(ctx, c, g)
 	case cbBan:
 		return b.askExclusion(ctx, c, true)
 	case cbUnban:
 		return b.askExclusion(ctx, c, false)
 	case cbBans:
-		return b.showExclusions(ctx, c)
+		return b.showExclusions(ctx, c, g)
 	case cbDraw:
-		return b.startDraw(ctx, c)
+		return b.startDraw(ctx, c, g)
 	case cbResend:
-		return b.resend(ctx, c)
+		return b.resend(ctx, c, g)
 	case cbRedraw:
-		return b.askRedraw(ctx, c)
+		return b.askRedraw(ctx, c, g)
 	case cbFinish:
-		return b.askFinish(ctx, c)
+		return b.askFinish(ctx, c, g)
 	case cbRedrawOK:
-		return b.confirmRedraw(ctx, c)
+		return b.confirmRedraw(ctx, c, g)
 	case cbFinishOK:
-		return b.confirmFinish(ctx, c)
-	case cbNo:
-		return b.say(c, "Хорошо, ничего не меняю 👌")
+		return b.confirmFinish(ctx, c, g)
 	}
 	return nil
 }
 
 // showGift — «Кому я дарю подарок?».
-func (b *Bot) showGift(ctx context.Context, c tele.Context) error {
-	g, ok := b.gameOrReply(ctx, c)
-	if !ok {
-		return nil
-	}
+func (b *Bot) showGift(ctx context.Context, c tele.Context, g *store.Game) error {
 	a, err := b.store.AssignmentFor(ctx, g.ID, c.Sender().ID)
 	if errors.Is(err, store.ErrNotFound) {
 		if g.Status == store.StatusOpen {
@@ -296,11 +337,7 @@ func (b *Bot) showGift(ctx context.Context, c tele.Context) error {
 }
 
 // askWishlistEdit — «Изменить список желаний».
-func (b *Bot) askWishlistEdit(ctx context.Context, c tele.Context) error {
-	g, ok := b.gameOrReply(ctx, c)
-	if !ok {
-		return nil
-	}
+func (b *Bot) askWishlistEdit(ctx context.Context, c tele.Context, g *store.Game) error {
 	p, err := b.store.Participant(ctx, g.ID, c.Sender().ID)
 	if errors.Is(err, store.ErrNotFound) {
 		return b.say(c, "Ты пока не в игре. Вступить можно только по ссылке-приглашению 🎄")
@@ -317,14 +354,10 @@ func (b *Bot) askWishlistEdit(ctx context.Context, c tele.Context) error {
 }
 
 // showParticipants — «Список участников».
-func (b *Bot) showParticipants(ctx context.Context, c tele.Context) error {
-	g, ok := b.gameOrReply(ctx, c)
-	if !ok {
-		return nil
-	}
+func (b *Bot) showParticipants(ctx context.Context, c tele.Context, g *store.Game) error {
 	ps, err := b.store.Participants(ctx, g.ID)
 	if err != nil {
 		return b.internalErr(c, err)
 	}
-	return b.say(c, participantsText(g, ps, b.isAdmin(c)), tele.ModeHTML)
+	return b.say(c, participantsText(g, ps, g.OwnerID == c.Sender().ID), tele.ModeHTML)
 }

@@ -23,7 +23,7 @@ services:
     restart: unless-stopped
     environment:
       BOT_TOKEN: ${BOT_TOKEN}
-      ADMIN_IDS: ${ADMIN_IDS}
+      ADMIN_ID: ${ADMIN_ID}
       DB_DSN: postgres://${DB_USER:-santa}:${DB_PASSWORD:-secretpass}@postgres:5432/${DB_NAME:-secret_santa}?sslmode=disable
     depends_on:
       postgres:

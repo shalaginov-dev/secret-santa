@@ -11,6 +11,7 @@ import (
 
 // Тексты диалогов.
 const (
+	textNoGame      = "Дед Мороз существует. Просто у него теперь ипотека и дохуя проблем.\nПоэтому дарите друг другу подарки сами 🎅🎁"
 	textAskGameName = "🎅 Хо-хо-хо! Это Тайный Санта, создай свою игру 🎄\n\nНачнем с названия игры"
 	textAskBudget   = "💰 Какой будет бюджет? (в донгах)"
 	textAskWishlist = "🎁 Что тебе подарить?\nНапиши вишлист одним сообщением: идеи, размеры, ссылки. Можно прислать фото с подписью 📸 Или пропустить и заполнить позже ✍️"
@@ -92,7 +93,7 @@ func inviteText(g *store.Game, organizer string) string {
 
 // giftMessage — сообщение дарителю при старте игры: кому дарить и что тот хочет.
 func giftMessage(header string, a store.Assignment) string {
-	return fmt.Sprintf("%s\n\nТы — тайный Санта для:\n🎁 %s\n\n📝 Его список желаний:\n%s\n\n✨ Остаётся выбрать подарок, подписать его и положить под ёлку 27го декабря на нашей вечеринке 🎄",
+	return fmt.Sprintf("%s\n\nТы — тайный Санта для:\n🎁 %s\n\n📝 Его список желаний:\n%s\n\n✨ Остаётся выбрать подарок, подписать его и сделать праздник волшебным 🎄",
 		header, displayName(a.Receiver), photoNote(a.Receiver))
 }
 
@@ -123,4 +124,22 @@ func participantsText(g *store.Game, ps []store.Participant, showIDs bool) strin
 		sb.WriteString("\n")
 	}
 	return strings.TrimRight(sb.String(), "\n")
+}
+
+// gamesText — «Список игр» главного админа.
+func gamesText(games []store.GameSummary) string {
+	if len(games) == 0 {
+		return "📋 Активных игр нет."
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "📋 Активные игры — %d", len(games))
+	for i, g := range games {
+		status := "⏳ ждёт жеребьёвку"
+		if g.Status == store.StatusDrawn {
+			status = "🎲 жеребьёвка проведена"
+		}
+		fmt.Fprintf(&sb, "\n\n%d. «%s»\nКапитан: %s\n%s · %s", i+1, esc(g.Name),
+			handleOf(g.Captain.ID, g.Captain.Username, g.Captain.FullName), peopleText(g.Members), status)
+	}
+	return sb.String()
 }

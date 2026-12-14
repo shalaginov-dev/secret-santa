@@ -101,3 +101,43 @@ func resolveParticipant(ps []store.Participant, arg string) (*store.Participant,
 	}
 	return nil, fmt.Errorf("участник %q не найден в текущей игре", arg)
 }
+
+// parseCallback разбирает данные кнопки «префикс:действие[:id[:extra]]».
+// Отсутствующие или нечисловые параметры дают 0.
+func parseCallback(data string) (action string, id, extra int64) {
+	parts := strings.Split(data, ":")
+	if len(parts) < 2 {
+		return data, 0, 0
+	}
+	if len(parts) > 2 {
+		id, _ = parseUserID(parts[2])
+	}
+	if len(parts) > 3 {
+		extra, _ = parseUserID(parts[3])
+	}
+	return parts[0] + ":" + parts[1], id, extra
+}
+
+// parseUserID разбирает положительный числовой ID.
+func parseUserID(s string) (int64, bool) {
+	id, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, false
+	}
+	return id, true
+}
+
+// matchUsers отбирает пользователей по числовому ID или по @username.
+func matchUsers(users []store.User, arg string) []store.User {
+	arg = strings.TrimSpace(arg)
+	id, byID := parseUserID(arg)
+	name := strings.TrimPrefix(arg, "@")
+
+	var out []store.User
+	for _, u := range users {
+		if (byID && u.ID == id) || (u.Username != "" && strings.EqualFold(u.Username, name)) {
+			out = append(out, u)
+		}
+	}
+	return out
+}

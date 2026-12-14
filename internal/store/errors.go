@@ -5,8 +5,14 @@ import "errors"
 var (
 	// ErrNotFound — запись не найдена (игра, участник, назначение).
 	ErrNotFound = errors.New("store: not found")
-	// ErrActiveGameExists — уже есть активная игра (open или drawn), вторую создать нельзя.
+	// ErrActiveGameExists — у админа уже есть активная игра (open или drawn).
 	ErrActiveGameExists = errors.New("store: an active game already exists")
+	// ErrInOtherGame — человек уже участвует в другой активной игре.
+	ErrInOtherGame = errors.New("store: user is already in another active game")
+	// ErrAlreadyAdmin — пользователь уже админ.
+	ErrAlreadyAdmin = errors.New("store: user is already an admin")
+	// ErrAdminHasGame — у админа есть игра, её удаление не подтверждено.
+	ErrAdminHasGame = errors.New("store: admin has an active game")
 	// ErrGameNotOpen — игра уже не в статусе open: вступать, выходить и менять исключения поздно.
 	ErrGameNotOpen = errors.New("store: game is not open for changes")
 	// ErrBadStatus — действие недопустимо в текущем статусе игры.

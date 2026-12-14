@@ -7,28 +7,47 @@ import (
 	"github.com/shalaginov-dev/secret-santa/internal/store"
 )
 
-func TestParseAdminIDs(t *testing.T) {
-	got, err := ParseAdminIDs("477328986,313237126")
-	if err != nil {
-		t.Fatal(err)
+func TestParseAdminID(t *testing.T) {
+	got, err := ParseAdminID(" 477328986 ")
+	if err != nil || got != 477328986 {
+		t.Fatalf("got %d, %v", got, err)
 	}
-	if len(got) != 2 || !got[477328986] || !got[313237126] {
-		t.Fatalf("got %v", got)
+	for _, bad := range []string{"", "abc", "1,2", "-5", "0", "12.5"} {
+		if _, err := ParseAdminID(bad); err == nil {
+			t.Errorf("ParseAdminID(%q): want error", bad)
+		}
 	}
+}
 
-	got, err = ParseAdminIDs(" 1 , ,2,")
-	if err != nil || len(got) != 2 || !got[1] || !got[2] {
-		t.Fatalf("spaces/empty: %v %v", got, err)
+func TestParseCallback(t *testing.T) {
+	cases := []struct {
+		data, action string
+		id, extra    int64
+	}{
+		{"m:no", cbNo, 0, 0},
+		{"a:draw:12", cbDraw, 12, 0},
+		{"c:admin_del:42:7", cbAdminDelOK, 42, 7},
+		{"a:draw:x", cbDraw, 0, 0},
 	}
-
-	got, err = ParseAdminIDs("")
-	if err != nil || len(got) != 0 {
-		t.Fatalf("empty: %v %v", got, err)
+	for _, tc := range cases {
+		action, id, extra := parseCallback(tc.data)
+		if action != tc.action || id != tc.id || extra != tc.extra {
+			t.Errorf("parseCallback(%q) = %q, %d, %d", tc.data, action, id, extra)
+		}
 	}
+}
 
-	for _, bad := range []string{"abc", "1,x", "-5", "0", "12.5"} {
-		if _, err := ParseAdminIDs(bad); err == nil {
-			t.Errorf("ParseAdminIDs(%q): want error", bad)
+func TestMatchUsers(t *testing.T) {
+	users := []store.User{{ID: 10, Username: "Alice"}, {ID: 20}}
+	for arg, want := range map[string]int64{"@alice": 10, "ALICE": 10, "20": 20} {
+		got := matchUsers(users, arg)
+		if len(got) != 1 || got[0].ID != want {
+			t.Errorf("matchUsers(%q) = %v", arg, got)
+		}
+	}
+	for _, bad := range []string{"", "@", "@bob", "99"} {
+		if got := matchUsers(users, bad); len(got) != 0 {
+			t.Errorf("matchUsers(%q) = %v, want none", bad, got)
 		}
 	}
 }
@@ -156,7 +175,7 @@ func TestGiftMessage(t *testing.T) {
 		"Ты — тайный Санта для:",
 		"🎁 @carol (Каролина)",
 		"📝 Его список желаний:\nноски &amp; книга",
-		"Остаётся выбрать подарок и сделать праздник волшебным ✨",
+		"Остаётся выбрать подарок, подписать его и сделать праздник волшебным 🎄",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("message misses %q:\n%s", want, msg)
@@ -209,7 +228,7 @@ func TestParticipantsText(t *testing.T) {
 
 func TestMenuText(t *testing.T) {
 	g := &store.Game{Name: "Тест", Status: store.StatusDrawn}
-	want := "🎅 Тайный Санта\n🎄 Тест\n\n🎲 Жеребьёвка проведена · 2 человека в игре"
+	want := "🎄 Тайный Санта 🎅 Тест 🎄\n\n🎲 Жеребьёвка проведена · 2 человека в игре"
 	if got := menuText(g, 2, ""); got != want {
 		t.Fatalf("got %q", got)
 	}
@@ -246,22 +265,31 @@ func TestCreateDataRoundTrip(t *testing.T) {
 }
 
 func TestKeyboards(t *testing.T) {
-	kb := mainKeyboard()
+	kb := mainKeyboard(false)
 	if len(kb.ReplyKeyboard) != 1 || len(kb.ReplyKeyboard[0]) != 1 || kb.ReplyKeyboard[0][0].Text != "Меню игры" {
 		t.Fatalf("unexpected reply keyboard: %+v", kb.ReplyKeyboard)
 	}
-
-	user := inlineMenu(false)
-	if len(user.InlineKeyboard) != 4 {
-		t.Fatalf("participant menu: %d buttons, want 4", len(user.InlineKeyboard))
+	super := mainKeyboard(true)
+	if len(super.ReplyKeyboard[0]) != 2 || super.ReplyKeyboard[0][1].Text != "Список игр" {
+		t.Fatalf("super reply keyboard: %+v", super.ReplyKeyboard)
 	}
-	admin := inlineMenu(true)
-	if len(admin.InlineKeyboard) != 10 {
-		t.Fatalf("admin menu: %d buttons, want 10", len(admin.InlineKeyboard))
+
+	if n := len(inlineMenu(false, false, 1).InlineKeyboard); n != 4 {
+		t.Fatalf("participant menu: %d buttons, want 4", n)
+	}
+	if n := len(noGameMenu(false).InlineKeyboard); n != 1 {
+		t.Fatalf("admin without game: %d buttons, want 1", n)
+	}
+	if n := len(noGameMenu(true).InlineKeyboard); n != 3 {
+		t.Fatalf("super without game: %d buttons, want 3", n)
+	}
+	captain := inlineMenu(true, true, 1)
+	if len(captain.InlineKeyboard) != 12 {
+		t.Fatalf("super captain menu: %d buttons, want 12", len(captain.InlineKeyboard))
 	}
 
 	seen := map[string]bool{}
-	for _, row := range admin.InlineKeyboard {
+	for _, row := range captain.InlineKeyboard {
 		if len(row) != 1 {
 			t.Fatalf("each button must be in its own row")
 		}

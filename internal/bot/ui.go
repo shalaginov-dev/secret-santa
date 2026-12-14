@@ -69,9 +69,9 @@ func (b *Bot) sayMore(c tele.Context, what interface{}, opts ...interface{}) err
 }
 
 // showMenuMessage удаляет прежнее меню и отправляет новое — оно всегда оказывается внизу чата.
-func (b *Bot) showMenuMessage(uid int64, text string, admin bool) error {
+func (b *Bot) showMenuMessage(uid int64, text string, markup *tele.ReplyMarkup) error {
 	b.dropMenu(uid)
-	m, err := b.tb.Send(&tele.User{ID: uid}, text, tele.ModeHTML, tele.NoPreview, inlineMenu(admin))
+	m, err := b.tb.Send(&tele.User{ID: uid}, text, tele.ModeHTML, tele.NoPreview, markup)
 	if err != nil {
 		return err
 	}
@@ -101,6 +101,11 @@ func (b *Bot) refreshMenus(ctx context.Context, g *store.Game) {
 		log.Printf("refresh menus: %v", err)
 		return
 	}
+	ownerAdmin, err := b.isAdmin(ctx, g.OwnerID)
+	if err != nil {
+		log.Printf("refresh menus: %v", err)
+		return
+	}
 	for _, p := range ps {
 		b.ui.mu.Lock()
 		id := b.ui.menu[p.UserID]
@@ -108,14 +113,14 @@ func (b *Bot) refreshMenus(ctx context.Context, g *store.Game) {
 		if id == 0 {
 			continue
 		}
-		admin := b.admins[p.UserID]
+		captain := ownerAdmin && p.UserID == g.OwnerID
 		link := ""
-		if admin {
+		if captain {
 			link = b.inviteLink(g)
 		}
 		_, err := b.tb.Edit(
 			&tele.StoredMessage{MessageID: strconv.Itoa(id), ChatID: p.UserID},
-			menuText(g, len(ps), link), tele.ModeHTML, tele.NoPreview, inlineMenu(admin))
+			menuText(g, len(ps), link), tele.ModeHTML, tele.NoPreview, inlineMenu(captain, b.isSuper(p.UserID), g.ID))
 		if err != nil && !strings.Contains(err.Error(), "message is not modified") {
 			log.Printf("refresh menu %d: %v", p.UserID, err)
 		}

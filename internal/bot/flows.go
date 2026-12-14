@@ -25,6 +25,8 @@ const (
 	stEditWishlist   = "edit_wishlist"   // участник: смена вишлиста
 	stBan            = "ban"             // админ: пара для запрета
 	stUnban          = "unban"           // админ: пара для снятия запрета
+	stAdminAdd       = "admin_add"       // главный админ: кого добавить
+	stAdminDel       = "admin_del"       // главный админ: кого убрать
 )
 
 // createData — промежуточные ответы админа при создании игры.
@@ -55,6 +57,10 @@ func (b *Bot) onText(c tele.Context) error {
 	switch text {
 	case btnMenu:
 		return b.onMenuButton(c)
+	case btnGames:
+		if b.isSuper(c.Sender().ID) {
+			return b.showGames(c)
+		}
 	}
 	return b.handleInput(c, text, "")
 }
@@ -75,7 +81,7 @@ func (b *Bot) handleInput(c tele.Context, text, photoID string) error {
 
 	st, err := b.store.GetState(ctx, c.Sender().ID)
 	if errors.Is(err, store.ErrNotFound) {
-		return b.say(c, "Не понял 🤔 Нажми «Меню игры» 👇", mainKeyboard())
+		return b.say(c, "Не понял 🤔 Нажми «Меню игры» 👇", b.keyboard(c.Sender().ID))
 	}
 	if err != nil {
 		return b.internalErr(c, err)
@@ -122,10 +128,19 @@ func (b *Bot) handleInput(c tele.Context, text, photoID string) error {
 
 	case stBan, stUnban:
 		return b.onExclusionInput(ctx, c, st.State == stBan, text)
+
+	case stAdminAdd, stAdminDel:
+		if !b.isSuper(c.Sender().ID) {
+			break
+		}
+		if st.State == stAdminAdd {
+			return b.onAdminAddInput(ctx, c, text)
+		}
+		return b.onAdminDelInput(ctx, c, text)
 	}
 
 	_ = b.store.ClearState(ctx, c.Sender().ID)
-	return b.say(c, "Не понял 🤔 Нажми «Меню игры» 👇", mainKeyboard())
+	return b.say(c, "Не понял 🤔 Нажми «Меню игры» 👇", b.keyboard(c.Sender().ID))
 }
 
 // onWishlist принимает вишлист (текст и/или фото) на любом из трёх шагов.
@@ -151,7 +166,7 @@ func (b *Bot) onWishlist(ctx context.Context, c tele.Context, st *store.UserStat
 	err := b.store.SetWishlist(ctx, g.ID, uid, text, photoID)
 	if errors.Is(err, store.ErrNotFound) {
 		_ = b.store.ClearState(ctx, uid)
-		return b.say(c, "Ты пока не в игре — вступить можно только по ссылке-приглашению.", mainKeyboard())
+		return b.say(c, "Ты пока не в игре — вступить можно только по ссылке-приглашению.", b.keyboard(c.Sender().ID))
 	}
 	if err != nil {
 		return b.internalErr(c, err)
@@ -166,7 +181,7 @@ func (b *Bot) onWishlist(ctx context.Context, c tele.Context, st *store.UserStat
 
 	// stEditWishlist
 	_ = b.store.ClearState(ctx, uid)
-	if err := b.say(c, "Готово! Новый список желаний сохранён ✅", mainKeyboard()); err != nil {
+	if err := b.say(c, "Готово! Новый список желаний сохранён ✅", b.keyboard(c.Sender().ID)); err != nil {
 		return err
 	}
 	if g.Status == store.StatusDrawn {
@@ -207,10 +222,19 @@ func (b *Bot) finishCreate(ctx context.Context, c tele.Context, st *store.UserSt
 		return b.say(c, fmt.Sprintf("Слишком длинно: максимум %d символов. Попробуй короче:", maxNameRunes))
 	}
 
+	admin, err := b.isAdmin(ctx, uid)
+	if err != nil {
+		return b.internalErr(c, err)
+	}
+	if !admin {
+		_ = b.store.ClearState(ctx, uid)
+		return b.say(c, "Создавать игры могут только админы 🎅", b.keyboard(uid))
+	}
+
 	d := decodeCreate(st.Data)
 	if d.Name == "" || d.Budget == "" {
 		_ = b.store.ClearState(ctx, uid)
-		return b.say(c, "Что-то сбилось, давай начнём сначала: нажми «Меню игры».", mainKeyboard())
+		return b.say(c, "Что-то сбилось, давай начнём сначала: нажми «Меню игры».", b.keyboard(c.Sender().ID))
 	}
 
 	g, err := b.store.CreateGameWithCaptain(ctx,
@@ -218,7 +242,11 @@ func (b *Bot) finishCreate(ctx context.Context, c tele.Context, st *store.UserSt
 		store.Profile{Wishlist: d.Wishlist, PhotoID: d.PhotoID, DisplayName: name})
 	if errors.Is(err, store.ErrActiveGameExists) {
 		_ = b.store.ClearState(ctx, uid)
-		return b.say(c, "Уже есть активная игра. Открой «Меню игры»: чтобы создать новую, сначала отмени текущую.", mainKeyboard())
+		return b.say(c, "У тебя уже есть активная игра. Открой «Меню игры»: чтобы создать новую, сначала заверши текущую.", b.keyboard(c.Sender().ID))
+	}
+	if errors.Is(err, store.ErrInOtherGame) {
+		_ = b.store.ClearState(ctx, uid)
+		return b.say(c, "Ты уже в другой игре. Чтобы создать свою, сначала выйди из неё.", b.keyboard(c.Sender().ID))
 	}
 	if err != nil {
 		return b.internalErr(c, err)
@@ -227,7 +255,7 @@ func (b *Bot) finishCreate(ctx context.Context, c tele.Context, st *store.UserSt
 
 	return b.say(c, fmt.Sprintf(
 		"✅ Игра «%s» создана!\n\n💰 Бюджет: %s\n\n👥 В игре 1 человек · ссылку-приглашение найдёшь в «Меню игры», перешли её участникам. Когда все вступят, нажми там «Начать жеребьевку» 🎲",
-		esc(g.Name), esc(formatDong(g.Budget))), tele.ModeHTML, mainKeyboard())
+		esc(g.Name), esc(formatDong(g.Budget))), tele.ModeHTML, b.keyboard(c.Sender().ID))
 }
 
 // finishJoin — последний шаг вступления (имя в игре).
@@ -244,7 +272,7 @@ func (b *Bot) finishJoin(ctx context.Context, c tele.Context, name string) error
 	err := b.store.SetDisplayName(ctx, g.ID, uid, name)
 	if errors.Is(err, store.ErrNotFound) {
 		_ = b.store.ClearState(ctx, uid)
-		return b.say(c, "Ты пока не в игре — вступить можно только по ссылке-приглашению.", mainKeyboard())
+		return b.say(c, "Ты пока не в игре — вступить можно только по ссылке-приглашению.", b.keyboard(c.Sender().ID))
 	}
 	if err != nil {
 		return b.internalErr(c, err)
@@ -254,7 +282,7 @@ func (b *Bot) finishJoin(ctx context.Context, c tele.Context, name string) error
 	if g.Status == store.StatusDrawn {
 		// Если жеребьёвка прошла, пока человек отвечал на вопросы, пара у него уже есть.
 		if _, err := b.store.AssignmentFor(ctx, g.ID, uid); err == nil {
-			return b.say(c, "🎲 Жеребьёвка уже прошла — свой результат смотри в «Меню игры» 🎁", mainKeyboard())
+			return b.say(c, "🎲 Жеребьёвка уже прошла — свой результат смотри в «Меню игры» 🎁", b.keyboard(c.Sender().ID))
 		}
 		// Вступил после жеребьёвки: пары нет, нужна повторная.
 		if p, err := b.store.Participant(ctx, g.ID, uid); err == nil {
@@ -263,13 +291,13 @@ func (b *Bot) finishJoin(ctx context.Context, c tele.Context, name string) error
 				log.Printf("notify captain: %v", err)
 			}
 		}
-		return b.say(c, "🎲 Жеребьёвка уже прошла. Организатор проведёт её заново с тобой — я пришлю, кому дарить подарок.", mainKeyboard())
+		return b.say(c, "🎲 Жеребьёвка уже прошла. Организатор проведёт её заново с тобой — я пришлю, кому дарить подарок.", b.keyboard(c.Sender().ID))
 	}
 	ps, err := b.store.Participants(ctx, g.ID)
 	if err != nil {
 		return b.internalErr(c, err)
 	}
-	return b.say(c, fmt.Sprintf("👥 В игре %s · ждём, когда капитан начнёт игру 🎲", peopleText(len(ps))), mainKeyboard())
+	return b.say(c, fmt.Sprintf("👥 В игре %s · ждём, когда капитан начнёт игру 🎲", peopleText(len(ps))), b.keyboard(c.Sender().ID))
 }
 
 // onExclusionInput принимает пару для запрета (add) или снятия запрета.
@@ -283,6 +311,14 @@ func (b *Bot) onExclusionInput(ctx context.Context, c tele.Context, add bool, te
 	g, ok := b.gameOrReply(ctx, c)
 	if !ok {
 		return nil
+	}
+	admin, err := b.isAdmin(ctx, uid)
+	if err != nil {
+		return b.internalErr(c, err)
+	}
+	if !admin || g.OwnerID != uid {
+		_ = b.store.ClearState(ctx, uid)
+		return b.say(c, "Запреты меняет только капитан игры 🎅", b.keyboard(c.Sender().ID))
 	}
 	ps, err := b.store.Participants(ctx, g.ID)
 	if err != nil {
@@ -308,7 +344,7 @@ func (b *Bot) onExclusionInput(ctx context.Context, c tele.Context, add bool, te
 		return b.say(c, "Нужны два разных участника. Попробуй ещё раз:")
 	case errors.Is(err, store.ErrGameNotOpen):
 		_ = b.store.ClearState(ctx, uid)
-		return b.say(c, "Игра уже завершена, запреты менять нельзя.", mainKeyboard())
+		return b.say(c, "Игра уже завершена, запреты менять нельзя.", b.keyboard(c.Sender().ID))
 	default:
 		return b.internalErr(c, err)
 	}
@@ -321,5 +357,5 @@ func (b *Bot) onExclusionInput(ctx context.Context, c tele.Context, add bool, te
 	if g.Status == store.StatusDrawn {
 		msg += "\n\nЗапреты учтутся при повторной жеребьёвке."
 	}
-	return b.say(c, fmt.Sprintf(msg, displayName(*p1), displayName(*p2)), tele.ModeHTML, mainKeyboard())
+	return b.say(c, fmt.Sprintf(msg, displayName(*p1), displayName(*p2)), tele.ModeHTML, b.keyboard(c.Sender().ID))
 }

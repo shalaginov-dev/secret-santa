@@ -28,12 +28,9 @@ func main() {
 		log.Fatal("DB_DSN is not set")
 	}
 
-	admins, err := bot.ParseAdminIDs(os.Getenv("ADMIN_IDS"))
+	adminID, err := bot.ParseAdminID(os.Getenv("ADMIN_ID"))
 	if err != nil {
-		log.Fatalf("ADMIN_IDS: %v", err)
-	}
-	if len(admins) == 0 {
-		log.Fatal("ADMIN_IDS is not set: at least one admin Telegram ID is required")
+		log.Fatalf("ADMIN_ID: %v", err)
 	}
 
 	db, err := sql.Open("pgx", dbDSN)
@@ -65,8 +62,8 @@ func main() {
 		log.Fatalf("failed to create bot: %v", err)
 	}
 
-	bot.New(tb, store.New(db), admins).Register()
+	bot.New(tb, store.New(db), adminID).Register()
 
-	log.Printf("Bot started as @%s (admins: %d)", tb.Me.Username, len(admins))
+	log.Printf("Bot started as @%s", tb.Me.Username)
 	tb.Start()
 }

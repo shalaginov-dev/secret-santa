@@ -17,17 +17,17 @@ import (
 	"github.com/shalaginov-dev/secret-santa/internal/store"
 )
 
-// Bot связывает telebot, хранилище и список админов.
+// Bot связывает telebot, хранилище и главного админа.
 type Bot struct {
-	tb     *tele.Bot
-	store  *store.Store
-	admins map[int64]bool
-	ui     *uiState
+	tb      *tele.Bot
+	store   *store.Store
+	superID int64
+	ui      *uiState
 }
 
-// New создаёт обработчики. admins — множество Telegram ID из ADMIN_IDS.
-func New(tb *tele.Bot, st *store.Store, admins map[int64]bool) *Bot {
-	return &Bot{tb: tb, store: st, admins: admins, ui: newUIState()}
+// New создаёт обработчики. superID — Telegram ID главного админа из ADMIN_ID.
+func New(tb *tele.Bot, st *store.Store, superID int64) *Bot {
+	return &Bot{tb: tb, store: st, superID: superID, ui: newUIState()}
 }
 
 // Register подключает middleware и обработчики.
@@ -64,8 +64,21 @@ func (b *Bot) middleware(next tele.HandlerFunc) tele.HandlerFunc {
 	}
 }
 
-func (b *Bot) isAdmin(c tele.Context) bool {
-	return c.Sender() != nil && b.admins[c.Sender().ID]
+func (b *Bot) isSuper(uid int64) bool {
+	return uid == b.superID
+}
+
+// isAdmin: главный админ или добавленный из бота.
+func (b *Bot) isAdmin(ctx context.Context, uid int64) (bool, error) {
+	if b.isSuper(uid) {
+		return true, nil
+	}
+	return b.store.IsAdmin(ctx, uid)
+}
+
+// keyboard — Reply-клавиатура пользователя.
+func (b *Bot) keyboard(uid int64) *tele.ReplyMarkup {
+	return mainKeyboard(b.isSuper(uid))
 }
 
 func reqCtx() (context.Context, context.CancelFunc) {
@@ -86,12 +99,17 @@ func noGameText(admin bool) string {
 	return "Сейчас нет активной игры. Вступить можно только по ссылке-приглашению — попроси её у организатора 🎄"
 }
 
-// activeGameErr отвечает на ошибку ActiveGame: нет игры — человеческое сообщение.
-func (b *Bot) activeGameErr(c tele.Context, err error) error {
-	if errors.Is(err, store.ErrNotFound) {
-		return b.say(c, noGameText(b.isAdmin(c)), mainKeyboard())
+// activeGameErr отвечает на ошибку ActiveGameByUser: нет игры — человеческое сообщение.
+func (b *Bot) activeGameErr(ctx context.Context, c tele.Context, err error) error {
+	if !errors.Is(err, store.ErrNotFound) {
+		return b.internalErr(c, err)
 	}
-	return b.internalErr(c, err)
+	uid := c.Sender().ID
+	admin, err := b.isAdmin(ctx, uid)
+	if err != nil {
+		return b.internalErr(c, err)
+	}
+	return b.say(c, noGameText(admin), b.keyboard(uid))
 }
 
 func (b *Bot) inviteLink(g *store.Game) string {

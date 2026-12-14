@@ -32,3 +32,30 @@ func (s *Store) User(ctx context.Context, id int64) (*User, error) {
 	}
 	return &u, nil
 }
+
+// UsersByUsername ищет пользователей по нику без «@» и без учёта регистра.
+// Их может быть несколько: ник в базе мог устареть и достаться другому человеку.
+func (s *Store) UsersByUsername(ctx context.Context, username string) ([]User, error) {
+	return s.queryUsers(ctx, `
+		SELECT id, username, full_name, created_at FROM users
+		WHERE username <> '' AND lower(username) = lower($1)
+		ORDER BY id`, username)
+}
+
+func (s *Store) queryUsers(ctx context.Context, query string, args ...any) ([]User, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []User
+	for rows.Next() {
+		var u User
+		if err := rows.Scan(&u.ID, &u.Username, &u.FullName, &u.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}

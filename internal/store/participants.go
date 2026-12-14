@@ -26,9 +26,23 @@ func scanParticipant(r rowScanner) (*Participant, error) {
 }
 
 // Join добавляет пользователя в игру. Пользователь должен существовать в users
-// (см. UpsertUser). Ошибки: ErrGameNotOpen, ErrAlreadyJoined, ErrNotFound (нет игры).
+// (см. UpsertUser). Ошибки: ErrGameNotOpen, ErrAlreadyJoined, ErrInOtherGame,
+// ErrNotFound (нет игры).
 func (s *Store) Join(ctx context.Context, gameID, userID int64) error {
 	return s.withTx(ctx, func(tx *sql.Tx) error {
+		if err := lockUser(ctx, tx, userID); err != nil {
+			return err
+		}
+		current, _, err := activeMembership(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if current == gameID {
+			return ErrAlreadyJoined
+		}
+		if current != 0 {
+			return ErrInOtherGame
+		}
 		if err := requireActive(ctx, tx, gameID); err != nil {
 			return err
 		}

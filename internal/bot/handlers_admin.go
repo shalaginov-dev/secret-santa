@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,9 +16,6 @@ import (
 
 // askExclusion — «Запрет пар» / «Снять запрет»: просит прислать двух участников.
 func (b *Bot) askExclusion(ctx context.Context, c tele.Context, add bool) error {
-	if _, ok := b.gameOrReply(ctx, c); !ok {
-		return nil
-	}
 	state, text := stBan, "🙅‍♂️🙅‍♀️ Напиши двух участников через пробел: @a @b — они не выпадут друг другу.\n\nВместо ника можно указать ID: он виден в «Списке участников»."
 	if !add {
 		state, text = stUnban, "👫 Напиши двух участников через пробел: @a @b — запрет между ними снимется.\n\nВместо ника можно указать ID: он виден в «Списке участников»."
@@ -29,11 +27,7 @@ func (b *Bot) askExclusion(ctx context.Context, c tele.Context, add bool) error 
 }
 
 // showExclusions — «Список запретов».
-func (b *Bot) showExclusions(ctx context.Context, c tele.Context) error {
-	g, ok := b.gameOrReply(ctx, c)
-	if !ok {
-		return nil
-	}
+func (b *Bot) showExclusions(ctx context.Context, c tele.Context, g *store.Game) error {
 	ps, err := b.store.Participants(ctx, g.ID)
 	if err != nil {
 		return b.internalErr(c, err)
@@ -59,11 +53,7 @@ func (b *Bot) showExclusions(ctx context.Context, c tele.Context) error {
 }
 
 // startDraw — «Начать жеребьевку».
-func (b *Bot) startDraw(ctx context.Context, c tele.Context) error {
-	g, ok := b.gameOrReply(ctx, c)
-	if !ok {
-		return nil
-	}
+func (b *Bot) startDraw(ctx context.Context, c tele.Context, g *store.Game) error {
 	if g.Status == store.StatusDrawn {
 		return b.say(c, "Жеребьёвка уже проведена 🎲\n«Повторить рассылку» — если кому-то не дошло сообщение, «Повторить жеребьевку» — если нужно перемешать заново.")
 	}
@@ -71,23 +61,15 @@ func (b *Bot) startDraw(ctx context.Context, c tele.Context) error {
 }
 
 // askRedraw — «Повторить жеребьевку»: сначала просит подтверждение.
-func (b *Bot) askRedraw(ctx context.Context, c tele.Context) error {
-	g, ok := b.gameOrReply(ctx, c)
-	if !ok {
-		return nil
-	}
+func (b *Bot) askRedraw(ctx context.Context, c tele.Context, g *store.Game) error {
 	if g.Status != store.StatusDrawn {
 		return b.say(c, "Жеребьёвки ещё не было — сначала нажми «Начать жеребьевку».")
 	}
 	return b.say(c, "Это отправит всем участникам НОВЫХ подопечных, прежние назначения пропадут. Перемешать заново?",
-		confirmKeyboard("Да, перемешать", cbRedrawOK))
+		confirmKeyboard("Да, перемешать", withID(cbRedrawOK, g.ID)))
 }
 
-func (b *Bot) confirmRedraw(ctx context.Context, c tele.Context) error {
-	g, ok := b.gameOrReply(ctx, c)
-	if !ok {
-		return nil
-	}
+func (b *Bot) confirmRedraw(ctx context.Context, c tele.Context, g *store.Game) error {
 	if g.Status != store.StatusDrawn {
 		return b.say(c, "Жеребьёвки ещё не было — сначала нажми «Начать жеребьевку».")
 	}
@@ -118,11 +100,7 @@ func (b *Bot) runDraw(ctx context.Context, c tele.Context, g *store.Game) error 
 }
 
 // resend — «Повторить рассылку»: шлёт результат только тем, кому он ещё не дошёл.
-func (b *Bot) resend(ctx context.Context, c tele.Context) error {
-	g, ok := b.gameOrReply(ctx, c)
-	if !ok {
-		return nil
-	}
+func (b *Bot) resend(ctx context.Context, c tele.Context, g *store.Game) error {
 	if g.Status != store.StatusDrawn {
 		return b.say(c, "Жеребьёвки ещё не было — рассылать пока нечего.")
 	}
@@ -181,20 +159,12 @@ func (b *Bot) notifyAndReport(c tele.Context, g *store.Game, drawNumber int) err
 }
 
 // askFinish — «Завершить игру»: просит подтверждение.
-func (b *Bot) askFinish(ctx context.Context, c tele.Context) error {
-	g, ok := b.gameOrReply(ctx, c)
-	if !ok {
-		return nil
-	}
+func (b *Bot) askFinish(ctx context.Context, c tele.Context, g *store.Game) error {
 	return b.say(c, fmt.Sprintf("Завершить игру «%s»? Игра будет удалена вместе с участниками и результатами, а участники получат уведомление. Это необратимо.", esc(g.Name)),
-		tele.ModeHTML, confirmKeyboard("Да, завершить", cbFinishOK))
+		tele.ModeHTML, confirmKeyboard("Да, завершить", withID(cbFinishOK, g.ID)))
 }
 
-func (b *Bot) confirmFinish(ctx context.Context, c tele.Context) error {
-	g, ok := b.gameOrReply(ctx, c)
-	if !ok {
-		return nil
-	}
+func (b *Bot) confirmFinish(ctx context.Context, c tele.Context, g *store.Game) error {
 	ps, err := b.store.Participants(ctx, g.ID)
 	if err != nil {
 		return b.internalErr(c, err)
@@ -203,14 +173,24 @@ func (b *Bot) confirmFinish(ctx context.Context, c tele.Context) error {
 		return b.internalErr(c, err)
 	}
 
+	ids := make([]int64, 0, len(ps))
 	for _, p := range ps {
-		b.dropMenu(p.UserID)
-		if p.UserID == c.Sender().ID {
+		ids = append(ids, p.UserID)
+	}
+	b.notifyGameEnded(g.Name, ids, c.Sender().ID)
+	return b.say(c, "Игра завершена 🎄 Чтобы создать новую, нажми «Меню игры».", b.keyboard(c.Sender().ID))
+}
+
+// notifyGameEnded убирает меню у участников удалённой игры и сообщает им об этом.
+// Тем, кто перечислен в skip, сообщение не шлётся (они узнают из другого ответа).
+func (b *Bot) notifyGameEnded(name string, members []int64, skip ...int64) {
+	for _, id := range members {
+		b.dropMenu(id)
+		if slices.Contains(skip, id) {
 			continue
 		}
-		if err := b.sendTo(p.UserID, fmt.Sprintf("🎄 Организатор завершил игру «%s». Спасибо, что играли! Если будет новая, пришлём ссылку-приглашение.", esc(g.Name))); err != nil {
-			log.Printf("notify cancel %d: %v", p.UserID, err)
+		if err := b.sendTo(id, fmt.Sprintf("🎄 Организатор завершил игру «%s». Спасибо, что играли! Если будет новая, пришлём ссылку-приглашение.", esc(name))); err != nil {
+			log.Printf("notify cancel %d: %v", id, err)
 		}
 	}
-	return b.say(c, "Игра завершена 🎄 Чтобы создать новую, нажми «Меню игры».", mainKeyboard())
 }

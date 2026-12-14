@@ -6,20 +6,11 @@ import (
 	"strings"
 )
 
-// ParseAdminIDs разбирает значение ADMIN_IDS вида "123456789,987654321".
-// Пустые элементы пропускаются; нечисловой или неположительный ID — ошибка.
-func ParseAdminIDs(s string) (map[int64]bool, error) {
-	ids := make(map[int64]bool)
-	for _, part := range strings.Split(s, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		id, err := strconv.ParseInt(part, 10, 64)
-		if err != nil || id <= 0 {
-			return nil, fmt.Errorf("invalid admin id %q", part)
-		}
-		ids[id] = true
+// ParseAdminID разбирает ADMIN_ID — Telegram ID главного админа.
+func ParseAdminID(s string) (int64, error) {
+	id, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, fmt.Errorf("invalid admin id %q", s)
 	}
-	return ids, nil
+	return id, nil
 }
